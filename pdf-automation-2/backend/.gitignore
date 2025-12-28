@@ -1,0 +1,7 @@
+.env
+/node_modules
+../node_modules
+/test-fix.js
+/find-position.js
+
+../pdf-automation-1
