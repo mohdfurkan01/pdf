@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>VectorShift Pipeline Builder</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+          sans-serif;
+        background: #0f172a;
+        color: #fff;
+        overflow-x: hidden;
+      }
+
+      .toolbar {
+        padding: 20px;
+        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+        border-bottom: 2px solid #334155;
+      }
+
+      .toolbar h2 {
+        margin-bottom: 16px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+
+      .toolbar-nodes {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+      }
+
+      .draggable-node {
+        cursor: grab;
+        padding: 12px 20px;
+        border-radius: 8px;
+        font-weight: 500;
+        font-size: 14px;
+        transition: all 0.2s;
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+        user-select: none;
+      }
+
+      .draggable-node:active {
+        cursor: grabbing;
+        transform: scale(0.95);
+      }
+
+      .canvas {
+        width: 100vw;
+        height: 70vh;
+        background: #0f172a;
+        position: relative;
+        overflow: hidden;
+        background-image: linear-gradient(#334155 1px, transparent 1px),
+          linear-gradient(90deg, #334155 1px, transparent 1px);
+        background-size: 20px 20px;
+      }
+
+      .node {
+        position: absolute;
+        background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+        border-radius: 12px;
+        padding: 16px;
+        min-width: 220px;
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+        cursor: move;
+        user-select: none;
+      }
+
+      .node-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+        font-size: 16px;
+        font-weight: 600;
+      }
+
+      .node-icon {
+        font-size: 20px;
+      }
+
+      .node-fields {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .node-field {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .node-field label {
+        color: #94a3b8;
+        font-size: 13px;
+      }
+
+      .node-field input,
+      .node-field select,
+      .node-field textarea {
+        background: #0f172a;
+        border: 1px solid #334155;
+        border-radius: 6px;
+        padding: 8px;
+        color: #fff;
+        font-size: 13px;
+        font-family: inherit;
+      }
+
+      .node-field textarea {
+        resize: vertical;
+        min-height: 60px;
+        font-family: monospace;
+      }
+
+      .handle {
+        position: absolute;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        border: 2px solid #0f172a;
+        cursor: crosshair;
+        z-index: 10;
+      }
+
+      .handle.input {
+        left: -6px;
+      }
+
+      .handle.output {
+        right: -6px;
+      }
+
+      .handle-label {
+        position: absolute;
+        right: 16px;
+        top: 50%;
+        transform: translateY(-50%);
+        font-size: 11px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+
+      .connection path {
+        fill: none;
+        stroke-width: 2;
+        stroke: #3b82f6;
+      }
+
+      .connection-temp path {
+        stroke-dasharray: 5, 5;
+        stroke: #94a3b8;
+      }
+
+      .variable-info {
+        margin-top: 8px;
+        font-size: 11px;
+        color: #94a3b8;
+      }
+
+      .submit-section {
+        padding: 20px;
+        text-align: center;
+        background: #0f172a;
+        border-top: 2px solid #334155;
+      }
+
+      .submit-btn {
+        padding: 12px 32px;
+        background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+        border: none;
+        border-radius: 8px;
+        color: #fff;
+        font-size: 16px;
+        font-weight: 600;
+        cursor: pointer;
+        box-shadow: 0 4px 16px rgba(59, 130, 246, 0.3);
+        transition: all 0.2s;
+      }
+
+      .submit-btn:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
+      }
+
+      .submit-btn:active {
+        transform: translateY(0);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <h2>🚀 VectorShift Pipeline Builder</h2>
+      <div class="toolbar-nodes" id="toolbar"></div>
+    </div>
+
+    <div class="canvas" id="canvas">
+      <svg
+        id="connections"
+        style="
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: 100%;
+          pointer-events: none;
+        "
+      ></svg>
+    </div>
+
+    <div class="submit-section">
+      <button class="submit-btn" onclick="submitPipeline()">
+        🚀 Submit Pipeline
+      </button>
+    </div>
+
+    <script>
+      var state = {
+        nodes: [],
+        connections: [],
+        nextId: 1,
+        draggedNode: null,
+        dragOffset: { x: 0, y: 0 },
+        connecting: null,
+      };
+
+      var nodeConfigs = {
+        input: {
+          title: "Input",
+          icon: "📥",
+          color: "#10B981",
+          outputs: ["value"],
+          fields: [
+            {
+              name: "inputName",
+              label: "Name",
+              type: "text",
+              defaultVal: "input_",
+            },
+            {
+              name: "inputType",
+              label: "Type",
+              type: "select",
+              options: ["Text", "File"],
+              defaultVal: "Text",
+            },
+          ],
+        },
+        output: {
+          title: "Output",
+          icon: "📤",
+          color: "#EF4444",
+          inputs: ["value"],
+          fields: [
+            {
+              name: "outputName",
+              label: "Name",
+              type: "text",
+              defaultVal: "output_",
+            },
+            {
+              name: "outputType",
+              label: "Type",
+              type: "select",
+              options: ["Text", "Image"],
+              defaultVal: "Text",
+            },
+          ],
+        },
+        llm: {
+          title: "LLM",
+          icon: "🤖",
+          color: "#3B82F6",
+          inputs: ["system", "prompt"],
+          outputs: ["response"],
+          fields: [
+            {
+              name: "model",
+              label: "Model",
+              type: "select",
+              options: ["GPT-4", "GPT-3.5", "Claude"],
+              defaultVal: "GPT-4",
+            },
+          ],
+        },
+        text: {
+          title: "Text",
+          icon: "📝",
+          color: "#8B5CF6",
+          outputs: ["output"],
+          fields: [
+            {
+              name: "text",
+              label: "Text",
+              type: "textarea",
+              defaultVal: "{{input}}",
+            },
+          ],
+          dynamicInputs: true,
+        },
+        filter: {
+          title: "Filter",
+          icon: "🔍",
+          color: "#F59E0B",
+          inputs: ["data"],
+          outputs: ["filtered"],
+          fields: [
+            {
+              name: "condition",
+              label: "Condition",
+              type: "text",
+              defaultVal: "value > 0",
+            },
+          ],
+        },
+        transform: {
+          title: "Transform",
+          icon: "🔄",
+          color: "#EC4899",
+          inputs: ["input"],
+          outputs: ["output"],
+          fields: [
+            {
+              name: "operation",
+              label: "Operation",
+              type: "select",
+              options: ["Uppercase", "Lowercase", "Reverse"],
+              defaultVal: "Uppercase",
+            },
+          ],
+        },
+        merge: {
+          title: "Merge",
+          icon: "🔗",
+          color: "#14B8A6",
+          inputs: ["input1", "input2"],
+          outputs: ["merged"],
+          fields: [
+            {
+              name: "separator",
+              label: "Separator",
+              type: "text",
+              defaultVal: ", ",
+            },
+          ],
+        },
+        validator: {
+          title: "Validator",
+          icon: "✅",
+          color: "#84CC16",
+          inputs: ["data"],
+          outputs: ["valid", "invalid"],
+          fields: [
+            {
+              name: "rule",
+              label: "Validation Rule",
+              type: "select",
+              options: ["Email", "Phone", "URL"],
+              defaultVal: "Email",
+            },
+          ],
+        },
+        delay: {
+          title: "Delay",
+          icon: "⏱️",
+          color: "#A855F7",
+          inputs: ["input"],
+          outputs: ["output"],
+          fields: [
+            {
+              name: "duration",
+              label: "Duration (ms)",
+              type: "number",
+              defaultVal: "1000",
+            },
+          ],
+        },
+      };
+
+      function initToolbar() {
+        var toolbar = document.getElementById("toolbar");
+        var types = Object.keys(nodeConfigs);
+
+        for (var i = 0; i < types.length; i++) {
+          var type = types[i];
+          var config = nodeConfigs[type];
+          var nodeEl = document.createElement("div");
+          nodeEl.className = "draggable-node";
+          nodeEl.textContent = config.icon + " " + config.title;
+          nodeEl.style.background =
+            "linear-gradient(135deg, " +
+            config.color +
+            "20 0%, " +
+            config.color +
+            "10 100%)";
+          nodeEl.style.border = "2px solid " + config.color;
+          nodeEl.draggable = true;
+          nodeEl.dataset.type = type;
+
+          nodeEl.addEventListener("dragstart", function (e) {
+            e.dataTransfer.setData("nodeType", e.target.dataset.type);
+          });
+
+          toolbar.appendChild(nodeEl);
+        }
+      }
+
+      function updateDynamicInputs(node) {
+        var text = node.data.text || "";
+        var regex = /\{\{(\w+)\}\}/g;
+        var match;
+        var vars = [];
+        var seen = {};
+
+        while ((match = regex.exec(text)) !== null) {
+          if (!seen[match[1]]) {
+            vars.push(match[1]);
+            seen[match[1]] = true;
+          }
+        }
+
+        node.dynamicInputs = vars;
+      }
+
+      function createNodeElement(node) {
+        var config = nodeConfigs[node.type];
+        var nodeEl = document.createElement("div");
+        nodeEl.className = "node";
+        nodeEl.id = "node-" + node.id;
+        nodeEl.style.left = node.x + "px";
+        nodeEl.style.top = node.y + "px";
+        nodeEl.style.border = "2px solid " + config.color;
+        nodeEl.style.boxShadow =
+          "0 8px 32px rgba(0,0,0,0.3), 0 0 0 1px " + config.color + "40";
+
+        var header = document.createElement("div");
+        header.className = "node-header";
+        header.innerHTML =
+          '<span class="node-icon">' +
+          config.icon +
+          '</span><span style="color: ' +
+          config.color +
+          '">' +
+          config.title +
+          "</span>";
+        nodeEl.appendChild(header);
+
+        var fieldsContainer = document.createElement("div");
+        fieldsContainer.className = "node-fields";
+
+        for (var i = 0; i < config.fields.length; i++) {
+          var field = config.fields[i];
+          var fieldEl = document.createElement("div");
+          fieldEl.className = "node-field";
+
+          var label = document.createElement("label");
+          label.textContent = field.label + ":";
+          fieldEl.appendChild(label);
+
+          var input;
+          if (field.type === "select") {
+            input = document.createElement("select");
+            for (var j = 0; j < field.options.length; j++) {
+              var opt = field.options[j];
+              var option = document.createElement("option");
+              option.value = opt;
+              option.textContent = opt;
+              input.appendChild(option);
+            }
+            input.value = node.data[field.name] || field.defaultVal;
+          } else if (field.type === "textarea") {
+            input = document.createElement("textarea");
+            input.value = node.data[field.name] || field.defaultVal;
+
+            var makeTextareaHandler = function (targetNode, fieldName, cfg) {
+              return function (ev) {
+                targetNode.data[fieldName] = ev.target.value;
+                if (cfg.dynamicInputs) {
+                  updateDynamicInputs(targetNode);
+                  redrawNode(targetNode.id);
+                }
+              };
+            };
+            input.addEventListener(
+              "input",
+              makeTextareaHandler(node, field.name, config)
+            );
+          } else {
+            input = document.createElement("input");
+            input.type = field.type || "text";
+            input.value = node.data[field.name] || field.defaultVal;
+          }
+
+          var makeChangeHandler = function (n, fn) {
+            return function (e) {
+              n.data[fn] = e.target.value;
+            };
+          };
+          input.addEventListener("change", makeChangeHandler(node, field.name));
+
+          fieldEl.appendChild(input);
+          fieldsContainer.appendChild(fieldEl);
+        }
+
+        nodeEl.appendChild(fieldsContainer);
+
+        if (
+          config.dynamicInputs &&
+          node.dynamicInputs &&
+          node.dynamicInputs.length > 0
+        ) {
+          var varInfo = document.createElement("div");
+          varInfo.className = "variable-info";
+          varInfo.textContent = "Variables: " + node.dynamicInputs.join(", ");
+          nodeEl.appendChild(varInfo);
+        }
+
+        addHandles(nodeEl, node, config);
+
+        var makeMouseDownHandler = function (n) {
+          return function (e) {
+            if (e.target.classList.contains("handle")) return;
+            if (
+              e.target.tagName === "INPUT" ||
+              e.target.tagName === "SELECT" ||
+              e.target.tagName === "TEXTAREA"
+            )
+              return;
+
+            state.draggedNode = n;
+            var rect = nodeEl.getBoundingClientRect();
+            state.dragOffset = {
+              x: e.clientX - rect.left,
+              y: e.clientY - rect.top,
+            };
+            e.preventDefault();
+          };
+        };
+        nodeEl.addEventListener("mousedown", makeMouseDownHandler(node));
+
+        return nodeEl;
+      }
+
+      function addHandles(nodeEl, node, config) {
+        var allInputs = (config.inputs || []).concat(node.dynamicInputs || []);
+
+        for (var i = 0; i < allInputs.length; i++) {
+          var input = allInputs[i];
+          var handle = document.createElement("div");
+          handle.className = "handle input";
+          handle.style.background = config.color;
+          handle.style.top = ((i + 1) * 100) / (allInputs.length + 1) + "%";
+          handle.dataset.nodeId = node.id;
+          handle.dataset.handleId = input;
+          handle.dataset.type = "input";
+
+          if (node.dynamicInputs && node.dynamicInputs.indexOf(input) !== -1) {
+            var label = document.createElement("div");
+            label.className = "handle-label";
+            label.style.color = config.color + "cc";
+            label.textContent = input;
+            handle.appendChild(label);
+          }
+
+          handle.addEventListener("mousedown", startConnection);
+          handle.addEventListener("mouseup", endConnection);
+          nodeEl.appendChild(handle);
+        }
+
+        var outputs = config.outputs || [];
+        for (var i = 0; i < outputs.length; i++) {
+          var output = outputs[i];
+          var handle = document.createElement("div");
+          handle.className = "handle output";
+          handle.style.background = config.color;
+          handle.style.top = ((i + 1) * 100) / (outputs.length + 1) + "%";
+          handle.dataset.nodeId = node.id;
+          handle.dataset.handleId = output;
+          handle.dataset.type = "output";
+
+          handle.addEventListener("mousedown", startConnection);
+          handle.addEventListener("mouseup", endConnection);
+          nodeEl.appendChild(handle);
+        }
+      }
+
+      function redrawNode(nodeId) {
+        var node = null;
+        for (var i = 0; i < state.nodes.length; i++) {
+          if (state.nodes[i].id === nodeId) {
+            node = state.nodes[i];
+            break;
+          }
+        }
+        if (!node) return;
+
+        var oldEl = document.getElementById("node-" + nodeId);
+        var newEl = createNodeElement(node);
+        oldEl.replaceWith(newEl);
+        redrawConnections();
+      }
+
+      var canvas = document.getElementById("canvas");
+      canvas.addEventListener("dragover", function (e) {
+        e.preventDefault();
+      });
+
+      canvas.addEventListener("drop", function (e) {
+        e.preventDefault();
+        var type = e.dataTransfer.getData("nodeType");
+        if (!type) return;
+
+        var rect = canvas.getBoundingClientRect();
+        var node = {
+          id: state.nextId++,
+          type: type,
+          x: e.clientX - rect.left - 110,
+          y: e.clientY - rect.top - 40,
+          data: {},
+          dynamicInputs: [],
+        };
+
+        var config = nodeConfigs[type];
+        for (var i = 0; i < config.fields.length; i++) {
+          var field = config.fields[i];
+          node.data[field.name] =
+            field.defaultVal +
+            (type === "input" || type === "output" ? node.id : "");
+        }
+
+        if (config.dynamicInputs) {
+          updateDynamicInputs(node);
+        }
+
+        state.nodes.push(node);
+        canvas.appendChild(createNodeElement(node));
+      });
+
+      document.addEventListener("mousemove", function (e) {
+        if (state.draggedNode) {
+          var rect = canvas.getBoundingClientRect();
+          state.draggedNode.x = e.clientX - rect.left - state.dragOffset.x;
+          state.draggedNode.y = e.clientY - rect.top - state.dragOffset.y;
+
+          var nodeEl = document.getElementById("node-" + state.draggedNode.id);
+          nodeEl.style.left = state.draggedNode.x + "px";
+          nodeEl.style.top = state.draggedNode.y + "px";
+
+          redrawConnections();
+        }
+
+        if (state.connecting) {
+          drawTempConnection(e);
+        }
+      });
+
+      document.addEventListener("mouseup", function () {
+        state.draggedNode = null;
+        if (state.connecting) {
+          removeTempConnection();
+          state.connecting = null;
+        }
+      });
+
+      function startConnection(e) {
+        e.stopPropagation();
+        state.connecting = {
+          nodeId: parseInt(e.target.dataset.nodeId),
+          handleId: e.target.dataset.handleId,
+          type: e.target.dataset.type,
+          element: e.target,
+        };
+      }
+
+      function endConnection(e) {
+        e.stopPropagation();
+        if (!state.connecting) return;
+
+        var targetNodeId = parseInt(e.target.dataset.nodeId);
+        var targetHandleId = e.target.dataset.handleId;
+        var targetType = e.target.dataset.type;
+
+        if (
+          state.connecting.nodeId !== targetNodeId &&
+          state.connecting.type !== targetType
+        ) {
+          var connection = {
+            from:
+              state.connecting.type === "output"
+                ? state.connecting.nodeId
+                : targetNodeId,
+            fromHandle:
+              state.connecting.type === "output"
+                ? state.connecting.handleId
+                : targetHandleId,
+            to:
+              state.connecting.type === "input"
+                ? state.connecting.nodeId
+                : targetNodeId,
+            toHandle:
+              state.connecting.type === "input"
+                ? state.connecting.handleId
+                : targetHandleId,
+          };
+
+          state.connections.push(connection);
+          redrawConnections();
+        }
+
+        removeTempConnection();
+        state.connecting = null;
+      }
+
+      function drawTempConnection(e) {
+        removeTempConnection();
+
+        var svg = document.getElementById("connections");
+        var rect = canvas.getBoundingClientRect();
+        var handle = state.connecting.element;
+        var handleRect = handle.getBoundingClientRect();
+
+        var startX = handleRect.left + handleRect.width / 2 - rect.left;
+        var startY = handleRect.top + handleRect.height / 2 - rect.top;
+        var endX = e.clientX - rect.left;
+        var endY = e.clientY - rect.top;
+
+        var path = createConnectionPath(startX, startY, endX, endY);
+        var pathEl = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "path"
+        );
+        pathEl.setAttribute("d", path);
+        pathEl.setAttribute("class", "connection-temp");
+        pathEl.setAttribute("id", "temp-connection");
+
+        svg.appendChild(pathEl);
+      }
+
+      function removeTempConnection() {
+        var temp = document.getElementById("temp-connection");
+        if (temp) temp.remove();
+      }
+
+      function createConnectionPath(x1, y1, x2, y2) {
+        var mx = (x1 + x2) / 2;
+        return (
+          "M " +
+          x1 +
+          " " +
+          y1 +
+          " C " +
+          mx +
+          " " +
+          y1 +
+          ", " +
+          mx +
+          " " +
+          y2 +
+          ", " +
+          x2 +
+          " " +
+          y2
+        );
+      }
+
+      function redrawConnections() {
+        var svg = document.getElementById("connections");
+        svg.innerHTML = "";
+
+        for (var i = 0; i < state.connections.length; i++) {
+          var conn = state.connections[i];
+          var fromNode = null;
+          var toNode = null;
+
+          for (var j = 0; j < state.nodes.length; j++) {
+            if (state.nodes[j].id === conn.from) fromNode = state.nodes[j];
+            if (state.nodes[j].id === conn.to) toNode = state.nodes[j];
+          }
+
+          if (!fromNode || !toNode) continue;
+
+          var fromEl = document.getElementById("node-" + conn.from);
+          var toEl = document.getElementById("node-" + conn.to);
+          if (!fromEl || !toEl) continue;
+
+          var fromHandle = fromEl.querySelector(
+            '.handle.output[data-handle-id="' + conn.fromHandle + '"]'
+          );
+          var toHandle = toEl.querySelector(
+            '.handle.input[data-handle-id="' + conn.toHandle + '"]'
+          );
+          if (!fromHandle || !toHandle) continue;
+
+          var rect = canvas.getBoundingClientRect();
+          var fromRect = fromHandle.getBoundingClientRect();
+          var toRect = toHandle.getBoundingClientRect();
+
+          var x1 = fromRect.left + fromRect.width / 2 - rect.left;
+          var y1 = fromRect.top + fromRect.height / 2 - rect.top;
+          var x2 = toRect.left + toRect.width / 2 - rect.left;
+          var y2 = toRect.top + toRect.height / 2 - rect.top;
+
+          var path = createConnectionPath(x1, y1, x2, y2);
+          var pathEl = document.createElementNS(
+            "http://www.w3.org/2000/svg",
+            "path"
+          );
+          pathEl.setAttribute("d", path);
+          pathEl.setAttribute("class", "connection");
+
+          svg.appendChild(pathEl);
+        }
+      }
+
+      function submitPipeline() {
+        var pipeline = {
+          nodes: [],
+          connections: state.connections,
+        };
+
+        for (var i = 0; i < state.nodes.length; i++) {
+          var n = state.nodes[i];
+          pipeline.nodes.push({
+            id: n.id,
+            type: n.type,
+            position: { x: n.x, y: n.y },
+            data: n.data,
+          });
+        }
+
+        console.log("Pipeline:", JSON.stringify(pipeline, null, 2));
+        alert("Pipeline submitted! Check console for details.");
+      }
+
+      initToolbar();
+    </script>
+  </body>
+</html>
